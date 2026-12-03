@@ -15,8 +15,8 @@ OUT_DIR = BASE_DIR / "photos"
 ALBUMS_MAP_PATH = SRC_DIR / "albums.json"
 SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 SLUG_CHARS = string.ascii_lowercase + string.digits
-MAX_LONG_EDGE = 1024
-JPEG_QUALITY = 85
+MAX_LONG_EDGE = 1920
+JPEG_QUALITY = 94
 DEFAULT_TITLE = "Merry Christmas"
 
 

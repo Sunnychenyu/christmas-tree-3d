@@ -336,7 +336,7 @@
             touch: { active: false, startX: 0, startY: 0, lastX: 0, lastY: 0 }
         };
 
-        let scene, camera, renderer, composer;
+        let scene, camera, renderer, composer, bloomPass;
         let mainGroup;
         let clock = new THREE.Clock();
         let particleSystem = [];
@@ -366,7 +366,10 @@
         // 复用临时矩阵与向量，避免每帧产生 GC 抖动
         const _tmpScale = new THREE.Vector3();
         const _tmpDesiredPos = new THREE.Vector3();
+        const _tmpWorldPos = new THREE.Vector3();
         const _tmpInvMatrix = new THREE.Matrix4();
+        const _tmpParentQuat = new THREE.Quaternion();
+        const _tmpTargetQuat = new THREE.Quaternion();
 
         function syncModeButtons() {
             const buttons = modeBar.querySelectorAll('.mode-btn');
@@ -415,12 +418,14 @@
             camera.updateProjectionMatrix();
         }
 
-        function getFocusScale() {
+        function getFocusScale(mesh) {
             const dist = 15;
             const vFov = THREE.MathUtils.degToRad(camera.fov);
             const visibleHeight = 2 * Math.tan(vFov / 2) * dist;
             const visibleWidth = visibleHeight * camera.aspect;
-            return Math.min(4.5, (visibleWidth * 0.82) / 1.4, (visibleHeight * 0.65) / 1.4);
+            const fw = mesh?.userData?.frameW || 1.4;
+            const fh = mesh?.userData?.frameH || 1.4;
+            return Math.min(5.0, (visibleWidth * 0.86) / fw, (visibleHeight * 0.68) / fh);
         }
 
         async function init() {
@@ -535,9 +540,9 @@
             camera = new THREE.PerspectiveCamera(42, window.innerWidth / Math.max(window.innerHeight, 1), 0.1, 1000);
             updateCameraForViewport();
 
-            renderer = new THREE.WebGLRenderer({ antialias: !isMobile, alpha: true, powerPreference: 'high-performance' });
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
             renderer.setSize(window.innerWidth, window.innerHeight);
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
             renderer.toneMapping = THREE.ReinhardToneMapping;
             renderer.toneMappingExposure = 2.2;
             container.appendChild(renderer.domElement);
@@ -576,7 +581,7 @@
 
         function setupPostProcessing() {
             const renderScene = new RenderPass(scene, camera);
-            const bloomPass = new UnrealBloomPass(
+            bloomPass = new UnrealBloomPass(
                 new THREE.Vector2(window.innerWidth, window.innerHeight),
                 1.5,
                 0.4,
@@ -716,35 +721,35 @@
             }
 
             update(dt, mode, focusTargetMesh) {
-                let target = (mode === 'SCATTER') ? this.posScatter : this.posTree;
-                if (mode === 'FOCUS') {
-                    if (this.mesh === focusTargetMesh) {
-                        _tmpDesiredPos.set(0, 2, camera.position.z - 15);
-                        _tmpInvMatrix.copy(mainGroup.matrixWorld).invert();
-                        target = _tmpDesiredPos.applyMatrix4(_tmpInvMatrix);
-                    } else {
-                        target = this.posScatter;
-                    }
-                }
-                const lerpSpeed = (mode === 'FOCUS' && this.mesh === focusTargetMesh) ? 5.0 : 2.0;
-                this.mesh.position.lerp(target, lerpSpeed * dt);
+                const isFocusTarget = (mode === 'FOCUS' && this.mesh === focusTargetMesh);
+                if (isFocusTarget) {
+                    this.mesh.getWorldPosition(_tmpWorldPos);
+                    _tmpDesiredPos.set(0, 2, camera.position.z - 15);
+                    _tmpWorldPos.lerp(_tmpDesiredPos, Math.min(1, 8.0 * dt));
+                    _tmpInvMatrix.copy(this.mesh.parent.matrixWorld).invert();
+                    this.mesh.position.copy(_tmpWorldPos).applyMatrix4(_tmpInvMatrix);
 
-                if (mode === 'SCATTER') {
-                    this.mesh.rotation.x += this.spinSpeed.x * dt;
-                    this.mesh.rotation.y += this.spinSpeed.y * dt;
-                    this.mesh.rotation.z += this.spinSpeed.z * dt;
-                } else if (mode === 'TREE') {
-                    if (this.type === 'PHOTO') {
-                        this.mesh.lookAt(0, this.mesh.position.y, 0);
-                        this.mesh.rotateY(Math.PI);
-                    } else {
-                        this.mesh.rotation.x = THREE.MathUtils.lerp(this.mesh.rotation.x, 0, dt);
-                        this.mesh.rotation.z = THREE.MathUtils.lerp(this.mesh.rotation.z, 0, dt);
-                        this.mesh.rotation.y += 0.5 * dt;
+                    this.mesh.parent.getWorldQuaternion(_tmpParentQuat).invert();
+                    _tmpTargetQuat.copy(_tmpParentQuat).multiply(camera.quaternion);
+                    this.mesh.quaternion.slerp(_tmpTargetQuat, Math.min(1, 8.0 * dt));
+                } else {
+                    const target = (mode === 'SCATTER' || mode === 'FOCUS') ? this.posScatter : this.posTree;
+                    this.mesh.position.lerp(target, 2.0 * dt);
+
+                    if (mode === 'SCATTER') {
+                        this.mesh.rotation.x += this.spinSpeed.x * dt;
+                        this.mesh.rotation.y += this.spinSpeed.y * dt;
+                        this.mesh.rotation.z += this.spinSpeed.z * dt;
+                    } else if (mode === 'TREE') {
+                        if (this.type === 'PHOTO') {
+                            this.mesh.lookAt(0, this.mesh.position.y, 0);
+                            this.mesh.rotateY(Math.PI);
+                        } else {
+                            this.mesh.rotation.x = THREE.MathUtils.lerp(this.mesh.rotation.x, 0, dt);
+                            this.mesh.rotation.z = THREE.MathUtils.lerp(this.mesh.rotation.z, 0, dt);
+                            this.mesh.rotation.y += 0.5 * dt;
+                        }
                     }
-                }
-                if (mode === 'FOCUS' && this.mesh === focusTargetMesh) {
-                    this.mesh.lookAt(camera.position);
                 }
 
                 let s = this.baseScale;
@@ -754,7 +759,7 @@
                 } else if (mode === 'SCATTER' && this.type === 'PHOTO') {
                     s = this.baseScale * 2.5;
                 } else if (mode === 'FOCUS') {
-                    s = (this.mesh === focusTargetMesh) ? getFocusScale() : this.baseScale * 0.8;
+                    s = isFocusTarget ? getFocusScale(this.mesh) : this.baseScale * 0.8;
                 }
                 _tmpScale.set(s, s, s);
                 this.mesh.scale.lerp(_tmpScale, 4 * dt);
@@ -894,6 +899,10 @@
             group.add(frame);
             group.add(photo);
             frame.scale.set(width / 1.2, height / 1.2, 1);
+            group.userData = {
+                frameW: 1.4 * (width / 1.2),
+                frameH: 1.4 * (height / 1.2)
+            };
             const s = 0.8;
             group.scale.set(s, s, s);
             photoMeshGroup.add(group);
@@ -924,9 +933,13 @@
                         list = data.photos;
                     }
                 }
+                const maxAnisotropy = renderer ? renderer.capabilities.getMaxAnisotropy() : 1;
                 list.forEach(url => {
                     loader.load(url, (texture) => {
                         texture.colorSpace = THREE.SRGBColorSpace;
+                        texture.anisotropy = maxAnisotropy;
+                        texture.minFilter = THREE.LinearMipmapLinearFilter;
+                        texture.magFilter = THREE.LinearFilter;
                         addPhotoToScene(texture);
                     });
                 });
@@ -1102,7 +1115,10 @@
         function setupEvents() {
             window.addEventListener('resize', () => {
                 updateCameraForViewport();
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                renderer.setPixelRatio(dpr);
                 renderer.setSize(window.innerWidth, window.innerHeight);
+                composer.setPixelRatio(dpr);
                 composer.setSize(window.innerWidth, window.innerHeight);
             });
 
@@ -1118,6 +1134,21 @@
             });
         }
 
+        window.__debugFocusCheck = () => {
+            let ndc = null;
+            if (STATE.focusTarget && camera) {
+                const pos = new THREE.Vector3();
+                STATE.focusTarget.getWorldPosition(pos);
+                pos.project(camera);
+                ndc = { x: pos.x, y: pos.y, z: pos.z };
+            }
+            return {
+                mode: STATE.mode,
+                bloomStrength: bloomPass ? bloomPass.strength : null,
+                ndc
+            };
+        };
+
         function animate() {
             requestAnimationFrame(animate);
             const dt = Math.min(clock.getDelta(), 0.05);
@@ -1128,20 +1159,27 @@
                     const targetRotX = STATE.hand.y * Math.PI * 0.25;
                     STATE.rotation.y += (targetRotY - STATE.rotation.y) * 3.0 * dt;
                     STATE.rotation.x += (targetRotX - STATE.rotation.x) * 3.0 * dt;
-                } else {
+                } else if (STATE.mode === 'TREE') {
                     STATE.rotation.y += 0.3 * dt;
                 }
             } else if (!STATE.touch.active) {
                 if (STATE.mode === 'TREE') {
                     STATE.rotation.y += 0.3 * dt;
                     STATE.rotation.x += (0 - STATE.rotation.x) * 2.0 * dt;
-                } else {
+                } else if (STATE.mode === 'SCATTER') {
                     STATE.rotation.y += 0.1 * dt;
                 }
             }
 
             mainGroup.rotation.y = STATE.rotation.y;
             mainGroup.rotation.x = STATE.rotation.x;
+            mainGroup.updateMatrixWorld(true);
+
+            if (bloomPass) {
+                const targetBloom = (STATE.mode === 'FOCUS') ? 0.0 : 0.5;
+                bloomPass.strength += (targetBloom - bloomPass.strength) * Math.min(1, 6.0 * dt);
+            }
+
             particleSystem.forEach(p => p.update(dt, STATE.mode, STATE.focusTarget));
             updateSnow();
             composer.render();
