@@ -902,12 +902,28 @@
         }
 
         async function loadPhotosFromManifest() {
+            const album = new URLSearchParams(window.location.search).get('album');
+            if (!album || !/^[a-zA-Z0-9_-]+$/.test(album)) {
+                return;
+            }
             const loader = new THREE.TextureLoader();
             try {
-                const res = await fetch('./photos/manifest.json', { cache: 'no-cache' });
+                const res = await fetch(`./photos/${album}/manifest.json`, { cache: 'no-cache' });
                 if (!res.ok) return;
-                const list = await res.json();
-                if (!Array.isArray(list)) return;
+                const data = await res.json();
+                let list = [];
+                if (Array.isArray(data)) {
+                    list = data;
+                } else if (data && typeof data === 'object') {
+                    if (typeof data.title === 'string' && data.title.trim()) {
+                        const titleText = data.title.trim();
+                        mainTitle.textContent = titleText;
+                        document.title = titleText;
+                    }
+                    if (Array.isArray(data.photos)) {
+                        list = data.photos;
+                    }
+                }
                 list.forEach(url => {
                     loader.load(url, (texture) => {
                         texture.colorSpace = THREE.SRGBColorSpace;
