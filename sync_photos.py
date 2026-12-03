@@ -149,7 +149,7 @@ def git_push_photos() -> None:
         return
     subprocess.run(["git", "commit", "-m", "Update photos"], cwd=BASE_DIR, check=True)
     subprocess.run(["git", "push"], cwd=BASE_DIR, check=True)
-    print("已推送到 GitHub 私有仓库，Cloudflare Pages 将在 1 分钟左右自动更新生效。")
+    print("已推送到 GitHub，等待 1~2 分钟生效即可。")
 
 
 def main() -> None:
